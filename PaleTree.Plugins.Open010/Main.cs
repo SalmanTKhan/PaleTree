@@ -8,6 +8,7 @@ using System.Windows.Forms;
 using System.IO;
 using System.Diagnostics;
 using System.IO.Compression;
+using PaleTree.Shared;
 
 namespace PaleTree.Plugins.Open010
 {
@@ -67,6 +68,13 @@ namespace PaleTree.Plugins.Open010
 				if (MessageBox.Show("Template folder not found, do you want to open 010 regardless?", Name, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
 					return;
 			}
+
+			int clientVersion = Versions.JP_25_11_29;
+			var configPath = Path.Combine(Settings.Default.FolderTpl, "inc", "config.bt");
+
+			// Ensure directory exists
+			Directory.CreateDirectory(Path.GetDirectoryName(configPath));
+			File.WriteAllText(configPath, $"local int CLIENT_VERSION = {clientVersion};\n");
 
 			// Get buffer
 			var buffer = palePacket.Packet.GetBuffer();

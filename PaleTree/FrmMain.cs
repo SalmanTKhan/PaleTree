@@ -25,15 +25,12 @@ namespace PaleTree
 
 		private IntPtr providerHWnd;
 
-		private Queue<PalePacket> packetQueue;
+		private readonly Queue<PalePacket> packetQueue;
 		private System.Timers.Timer queueTimer;
 
 		private HashSet<string> recvFilter, sendFilter;
 
 		private StringWriter log;
-
-		private bool receivedOpList;
-		private bool receivedOpWarning;
 
 		public FrmMain()
 		{
@@ -47,6 +44,7 @@ namespace PaleTree
 			queueTimer = new System.Timers.Timer();
 			queueTimer.Interval = 250;
 			queueTimer.Elapsed += OnQueueTimer;
+			queueTimer.Enabled = true;
 
 			recvFilter = new HashSet<string>();
 			sendFilter = new HashSet<string>();
@@ -495,9 +493,6 @@ namespace PaleTree
 				return;
 			}
 
-			receivedOpList = false;
-			receivedOpWarning = false;
-
 			SendMessage(providerHWnd, Sign.Connect);
 
 			BtnConnect.Enabled = false;
@@ -608,57 +603,17 @@ namespace PaleTree
 				Marshal.Copy(cds.lpData, data, 0, cds.cbData);
 
 				var sign = (int)cds.dwData;
-				if (sign == Sign.OpList)
-				{
-					try
-					{
-						Op.UseBinaryList(data);
-						receivedOpList = true;
-					}
-					catch
-					{
-						// If something goes wrong, we _can_ continue, but
-						// the ops and size would potentially be incorrect,
-						// since we'll be using the last opcodes we had.
-						// Ask the user what they want to do.
-						var result = MessageBox.Show($"Failed to read remote opcode list. The displayed op names and sizes might be incorrect, continue anyway?", this.Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
-						if (result != DialogResult.Yes)
-						{
-							this.Disconnect();
-							return;
-						}
+				var recv = (int)cds.dwData == Sign.Recv;
 
-						receivedOpWarning = true;
-					}
-				}
-				else
-				{
-					// If we didn't receive an op list upon connection,
-					// but are now receiving packets, Zemyna is presumably
-					// outdated. Ask the user what they want to do.
-					if (!receivedOpList && !receivedOpWarning)
-					{
-						var result = MessageBox.Show($"You're using an outdated version of Zemyna. The displayed op names and sizes might be incorrect, continue anyway?", this.Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
-						if (result != DialogResult.Yes)
-						{
-							this.Disconnect();
-							return;
-						}
+				var type = (!recv ? PacketType.ClientServer : PacketType.ServerClient);
+				var packet = new Packet(data, type);
+				var name = Shared.Op.GetName(packet.Op);
+				var length = Shared.Op.GetSize(packet.Op);
+				var palePacket = new PalePacket(name, length, packet, DateTime.Now, recv);
 
-						receivedOpWarning = true;
-					}
-
-					var recv = (int)cds.dwData == Sign.Recv;
-
-					var type = (!recv ? PacketType.ClientServer : PacketType.ServerClient);
-					var packet = new Packet(data, type);
-					var name = Shared.Op.GetName(packet.Op);
-					var length = Shared.Op.GetSize(packet.Op);
-					var palePacket = new PalePacket(name, length, packet, DateTime.Now, recv);
-
-					lock (packetQueue)
-						packetQueue.Enqueue(palePacket);
-				}
+				lock (packetQueue)
+					packetQueue.Enqueue(palePacket);
+				queueTimer.Enabled = true;
 			}
 			base.WndProc(ref m);
 		}
@@ -685,9 +640,6 @@ namespace PaleTree
 		/// <param name="state"></param>
 		private void OnQueueTimer(object state, EventArgs args)
 		{
-			if (!WinApi.IsWindow(providerHWnd))
-				Disconnect();
-
 			var count = packetQueue.Count;
 			if (count == 0)
 				return;
@@ -739,6 +691,9 @@ namespace PaleTree
 			UpdateCount();
 
 			queueTimer.Enabled = true;
+
+			if (!WinApi.IsWindow(providerHWnd))
+				Disconnect();
 		}
 
 		/// <summary>
